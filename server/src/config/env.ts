@@ -35,6 +35,13 @@ const trustProxy = z
     v === "" || v.toLowerCase() === "false" ? false : /^\d+$/.test(v) ? Number(v) : v,
   );
 
+/** Treat unset and empty ("AI_API_KEY=") the same, so placeholders in .env don't count as configured. */
+const optionalString = z
+  .string()
+  .trim()
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -43,13 +50,26 @@ const envSchema = z
     SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
     CLIENT_ORIGINS: originList.optional(),
     TRUST_PROXY: trustProxy.default(false),
+    // OpenAI-compatible chat completions provider for task suggestions. All three must be
+    // set for AI suggestions to be attempted; otherwise the endpoint uses its fallback.
+    AI_BASE_URL: optionalString.pipe(z.url("AI_BASE_URL must be a URL").optional()),
+    AI_API_KEY: optionalString,
+    AI_MODEL: optionalString,
   })
   .transform((e, ctx) => {
     if (!e.CLIENT_ORIGINS && e.NODE_ENV === "production") {
       ctx.addIssue({ code: "custom", path: ["CLIENT_ORIGINS"], message: "CLIENT_ORIGINS is required in production" });
       return z.NEVER;
     }
-    return { ...e, CLIENT_ORIGINS: e.CLIENT_ORIGINS ?? ["http://localhost:5173"] };
+    const { AI_BASE_URL, AI_API_KEY, AI_MODEL, ...rest } = e;
+    return {
+      ...rest,
+      CLIENT_ORIGINS: e.CLIENT_ORIGINS ?? ["http://localhost:5173"],
+      ai:
+        AI_BASE_URL && AI_API_KEY && AI_MODEL
+          ? { baseUrl: AI_BASE_URL.replace(/\/+$/, ""), apiKey: AI_API_KEY, model: AI_MODEL }
+          : null,
+    };
   });
 
 const parsed = envSchema.safeParse(process.env);

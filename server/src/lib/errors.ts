@@ -1,21 +1,33 @@
 export type FieldErrors = Record<string, string[]>;
 
+export interface AppErrorOptions {
+  /** Field-level validation messages, keyed by field path. */
+  fields?: FieldErrors;
+  /** Extra machine-readable context for the client (e.g. the conflicting running timer). */
+  details?: Record<string, unknown>;
+}
+
 /** Base class for errors that map to a specific HTTP response. */
 export class AppError extends Error {
+  readonly fields: FieldErrors | undefined;
+  readonly details: Record<string, unknown> | undefined;
+
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly fields?: FieldErrors,
+    options: AppErrorOptions = {},
   ) {
     super(message);
     this.name = new.target.name;
+    this.fields = options.fields;
+    this.details = options.details;
   }
 }
 
 export class ValidationError extends AppError {
   constructor(fields: FieldErrors, message = "Request validation failed") {
-    super(400, "VALIDATION_ERROR", message, fields);
+    super(400, "VALIDATION_ERROR", message, { fields });
   }
 }
 
@@ -25,6 +37,13 @@ export class UnauthorizedError extends AppError {
   }
 }
 
+export class ForbiddenError extends AppError {
+  constructor(message = "Forbidden", code = "FORBIDDEN") {
+    super(403, code, message);
+  }
+}
+
+/** Also used for resources owned by another user, so IDs can't be probed. */
 export class NotFoundError extends AppError {
   constructor(message = "Resource not found") {
     super(404, "NOT_FOUND", message);
@@ -32,14 +51,8 @@ export class NotFoundError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(message: string) {
-    super(409, "CONFLICT", message);
-  }
-}
-
-export class ForbiddenError extends AppError {
-  constructor(message = "Forbidden", code = "FORBIDDEN") {
-    super(403, code, message);
+  constructor(message: string, code = "CONFLICT", details?: Record<string, unknown>) {
+    super(409, code, message, details ? { details } : {});
   }
 }
 

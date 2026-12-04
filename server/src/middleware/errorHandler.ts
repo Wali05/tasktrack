@@ -3,10 +3,11 @@ import { AppError, NotFoundError, type FieldErrors } from "../lib/errors.js";
 
 /**
  * Every error response has the shape:
- *   { "error": { "code": string, "message": string, "fields"?: { [field]: string[] } } }
+ *   { "error": { "code": string, "message": string,
+ *                "fields"?: { [field]: string[] }, "details"?: object } }
  */
 export interface ErrorBody {
-  error: { code: string; message: string; fields?: FieldErrors };
+  error: { code: string; message: string; fields?: FieldErrors; details?: Record<string, unknown> };
 }
 
 export const notFoundHandler: RequestHandler = (req, _res, next) => {
@@ -31,7 +32,14 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, _req, res, _next
 
   if (err instanceof AppError) {
     status = err.status;
-    body = { error: { code: err.code, message: err.message, ...(err.fields && { fields: err.fields }) } };
+    body = {
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.fields && { fields: err.fields }),
+        ...(err.details && { details: err.details }),
+      },
+    };
   } else if (isBodyParserError(err) && err.status < 500) {
     status = err.status;
     body =

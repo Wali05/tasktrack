@@ -64,3 +64,19 @@ export const signupRateLimit: RequestHandler[] = [
   byIp("signup-ip", 10, 60 * MINUTE),
   byEmail("signup-email", 5, 60 * MINUTE, false),
 ];
+
+/**
+ * AI suggestions: per authenticated user (mount after requireAuth), so one account
+ * can't burn the provider quota. Counted even when the fallback is used.
+ */
+export const suggestionRateLimit: RequestHandler = rateLimit({
+  ...common,
+  identifier: "suggest-user",
+  limit: 10,
+  windowMs: MINUTE,
+  keyGenerator: (req) => {
+    const userId = req.auth?.user.id;
+    if (!userId) throw new Error("suggestionRateLimit must be mounted after requireAuth");
+    return userId;
+  },
+});
