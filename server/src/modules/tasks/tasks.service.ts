@@ -10,6 +10,8 @@ import { tidyInput } from "./taskText.js";
 export interface TaskDto extends TaskRecord {
   /** All tracked time in whole seconds, including a running entry up to the response time. */
   totalSeconds: number;
+  /** Time from stopped entries only. Live total = stoppedSeconds + (now - runningTimer.startTime). */
+  stoppedSeconds: number;
   isRunning: boolean;
   runningTimer: { id: string; startTime: Date } | null;
 }
@@ -27,7 +29,8 @@ async function withTracking(userId: string, tasks: TaskRecord[]): Promise<TaskDt
     const isRunning = running?.taskId === task.id;
     return {
       ...task,
-      totalSeconds: totals.get(task.id) ?? 0,
+      totalSeconds: totals.get(task.id)?.total ?? 0,
+      stoppedSeconds: totals.get(task.id)?.stopped ?? 0,
       isRunning,
       runningTimer: isRunning && running ? { id: running.id, startTime: running.startTime } : null,
     };

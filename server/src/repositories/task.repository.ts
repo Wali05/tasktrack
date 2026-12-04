@@ -99,15 +99,24 @@ export const taskRepository = {
     });
   },
 
-  /** Total tracked whole seconds per task; a running entry counts up to `now`. */
-  async trackedSeconds(userId: string, taskIds: string[], now: Date, db: DbClient = prisma): Promise<Map<string, number>> {
+  /**
+   * Tracked whole seconds per task: `total` counts a running entry up to `now`,
+   * `stopped` counts finished entries only (clients add live elapsed time to it).
+   */
+  async trackedSeconds(
+    userId: string,
+    taskIds: string[],
+    now: Date,
+    db: DbClient = prisma,
+  ): Promise<Map<string, { total: number; stopped: number }>> {
     if (taskIds.length === 0) return new Map();
-    const rows = await db.$queryRaw<{ taskId: string; seconds: number }[]>`
+    const rows = await db.$queryRaw<{ taskId: string; total: number; stopped: number }[]>`
       SELECT task_id AS "taskId",
-             FLOOR(SUM(EXTRACT(EPOCH FROM (COALESCE(end_time, ${now}::timestamptz) - start_time))))::float8 AS seconds
+             FLOOR(SUM(EXTRACT(EPOCH FROM (COALESCE(end_time, ${now}::timestamptz) - start_time))))::float8 AS total,
+             COALESCE(FLOOR(SUM(EXTRACT(EPOCH FROM (end_time - start_time))) FILTER (WHERE end_time IS NOT NULL)), 0)::float8 AS stopped
       FROM time_logs
       WHERE user_id = ${userId}::uuid AND task_id = ANY(${taskIds}::uuid[])
       GROUP BY task_id`;
-    return new Map(rows.map((r) => [r.taskId, Math.max(0, r.seconds)]));
+    return new Map(rows.map((r) => [r.taskId, { total: Math.max(0, r.total), stopped: Math.max(0, r.stopped) }]));
   },
 };

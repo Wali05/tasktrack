@@ -12,8 +12,9 @@ import { normalizeEmail } from "../modules/auth/auth.schemas.js";
  * Each endpoint has two limiters:
  *   - per IP: caps total attempts (and bcrypt CPU) from one client.
  *   - per normalised email: caps attempts against one account from many IPs.
- *     For login only failed attempts count, so a user who signs in successfully
- *     doesn't use up their own budget.
+ *     For login only failed credential checks (401) count: malformed requests (400),
+ *     rate-limited or rejected requests, server errors and successful logins don't,
+ *     so nobody can lock an account out with junk requests that never reach bcrypt.
  *
  * Counters live in process memory (express-rate-limit's default MemoryStore). That is
  * correct for a single API instance; running several instances needs a shared store.
@@ -42,13 +43,17 @@ function byIp(name: string, limit: number, windowMs: number): RequestHandler {
   return rateLimit({ ...common, identifier: name, limit, windowMs });
 }
 
-function byEmail(name: string, limit: number, windowMs: number, failuresOnly: boolean): RequestHandler {
+function byEmail(name: string, limit: number, windowMs: number, countOnlyStatus?: number): RequestHandler {
   return rateLimit({
     ...common,
     identifier: name,
     limit,
     windowMs,
-    skipSuccessfulRequests: failuresOnly,
+    // When set, every response with any other status is refunded after it completes.
+    ...(countOnlyStatus !== undefined && {
+      skipSuccessfulRequests: true,
+      requestWasSuccessful: (_req, res) => res.statusCode !== countOnlyStatus,
+    }),
     // Requests without a usable email are only IP-limited; validation rejects them anyway.
     skip: (req) => emailKey(req) === undefined,
     keyGenerator: (req) => emailKey(req) ?? "",
@@ -57,12 +62,12 @@ function byEmail(name: string, limit: number, windowMs: number, failuresOnly: bo
 
 export const loginRateLimit: RequestHandler[] = [
   byIp("login-ip", 20, 15 * MINUTE),
-  byEmail("login-email", 5, 15 * MINUTE, true),
+  byEmail("login-email", 5, 15 * MINUTE, 401),
 ];
 
 export const signupRateLimit: RequestHandler[] = [
   byIp("signup-ip", 10, 60 * MINUTE),
-  byEmail("signup-email", 5, 60 * MINUTE, false),
+  byEmail("signup-email", 5, 60 * MINUTE),
 ];
 
 /**

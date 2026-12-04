@@ -1,6 +1,6 @@
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
-import { prisma } from "./db/prisma.js";
+import { closeDatabase } from "./db/prisma.js";
 import { startSessionCleanup } from "./modules/auth/sessionCleanup.js";
 
 /** Max time to let in-flight requests finish before forcibly closing sockets. */
@@ -51,9 +51,9 @@ async function shutdown(signal: string): Promise<void> {
 
   // Only now is no request still using the database.
   try {
-    await prisma.$disconnect();
+    await closeDatabase();
   } catch (err) {
-    console.error("Error while disconnecting Prisma", err);
+    console.error("Error while closing the database", err);
     exitCode = 1;
   }
 
