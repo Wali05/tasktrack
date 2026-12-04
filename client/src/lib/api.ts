@@ -67,8 +67,7 @@ export const api = {
   patch: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>("PATCH", path, body, signal),
   delete: <T>(path: string, signal?: AbortSignal) => request<T>("DELETE", path, undefined, signal),
 };
-
-export interface HealthResponse {
-  status: string;
-  database: string;
+/** Field errors from a 400 response, keyed by field name ("_root" for form-level). */
+export function fieldErrorsOf(error: unknown): Record<string, string[]> {
+  return error instanceof ApiError && error.status === 400 && error.fields ? error.fields : {};
 }
