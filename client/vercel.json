@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR-RENDER-SERVICE.onrender.com/api/:path*"
+      "destination": "https://tasktrack-api-uf7y.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
