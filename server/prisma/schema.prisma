@@ -5,6 +5,8 @@
 //   - time_logs_one_running_per_user: partial unique index on (user_id) WHERE end_time IS NULL,
 //     guaranteeing at most one running timer per user.
 //   - time_logs_end_after_start: CHECK (end_time IS NULL OR end_time >= start_time).
+//   - tasks_completed_at_matches_status: completed_at is set iff status = 'COMPLETED'
+//     (see *_task_completed_at/migration.sql).
 
 generator client {
   provider     = "prisma-client"
@@ -61,6 +63,8 @@ model Task {
   description          String?
   naturalLanguageInput String     @map("natural_language_input")
   status               TaskStatus @default(PENDING)
+  // Set exactly when status = COMPLETED (CHECK tasks_completed_at_matches_status).
+  completedAt          DateTime?  @map("completed_at") @db.Timestamptz(3)
   createdAt            DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -72,6 +76,7 @@ model Task {
   @@unique([id, userId])
   @@index([userId, status])
   @@index([userId, createdAt])
+  @@index([userId, completedAt])
   @@map("tasks")
 }
 
