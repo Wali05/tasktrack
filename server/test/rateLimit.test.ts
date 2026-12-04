@@ -1,5 +1,6 @@
+import bcrypt from "bcrypt";
 import request from "supertest";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { app, createUser, PASSWORD, resetDb, type TestUser } from "./helpers.js";
 
 /*
@@ -18,6 +19,9 @@ beforeAll(async () => {
   await resetDb();
   user = await createUser("Limited");
 });
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("login rate limiting", () => {
   it("does not count malformed (400) requests against the account", async () => {
@@ -28,21 +32,18 @@ describe("login rate limiting", () => {
   });
 
   it("locks the account after 5 failed credential checks, before any bcrypt work", async () => {
-    let failedMs = 0;
+    const compare = vi.spyOn(bcrypt, "compare");
     for (let i = 0; i < 5; i++) {
-      const t0 = performance.now();
       expect((await login({ email: user.email, password: "wrong password" })).status).toBe(401);
-      failedMs = Math.max(failedMs, performance.now() - t0);
     }
-    const t0 = performance.now();
+    expect(compare).toHaveBeenCalledTimes(5);
+    compare.mockClear();
     const limited = await login({ email: ` ${user.email.toUpperCase()} `, password: PASSWORD });
-    const limitedMs = performance.now() - t0;
 
     expect(limited.status).toBe(429); // even with the right password, normalised email
     expect(limited.body.error.code).toBe("RATE_LIMITED");
     expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
-    // A bcrypt compare at cost 12 takes ~100ms+; a limited request skips it entirely.
-    expect(limitedMs).toBeLessThan(failedMs / 2);
+    expect(compare).not.toHaveBeenCalled();
   });
 
   it("other accounts from the same IP are unaffected by one account's limit", async () => {

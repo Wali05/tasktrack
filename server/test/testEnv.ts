@@ -8,10 +8,14 @@ export const TEST_DATABASE_URL =
 /** Refuse anything that isn't clearly a disposable test database: tests TRUNCATE tables. */
 export function assertTestDatabase(url: string): string {
   const name = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
-  if (!/_test$/.test(name)) {
+  assertTestDatabaseName(name);
+  return name;
+}
+
+export function assertTestDatabaseName(name: string): void {
+  if (!name.endsWith("_test")) {
     throw new Error(`Refusing to run tests against database "${name}": its name must end in "_test".`);
   }
-  return name;
 }
 
 /** Port of the in-process mock AI provider (test/suggestion.test.ts). */

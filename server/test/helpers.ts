@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { prisma } from "../src/db/prisma.js";
+import { prisma, withTransaction } from "../src/db/prisma.js";
 import { authService } from "../src/modules/auth/auth.service.js";
 import { SESSION_COOKIE } from "../src/modules/auth/session.cookie.js";
+import { assertTestDatabaseName } from "./testEnv.js";
 
 export const app = createApp();
 export const ORIGIN = "http://localhost:5173";
@@ -11,7 +12,12 @@ export const PASSWORD = "correct horse battery";
 
 /** Empties every table. Test files run sequentially, so this never races another file. */
 export async function resetDb(): Promise<void> {
-  await prisma.$executeRawUnsafe("TRUNCATE TABLE time_logs, tasks, sessions, users CASCADE");
+  await withTransaction(async (tx) => {
+    // Check the server's database name on the same connection that would truncate it.
+    const [database] = await tx.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+    assertTestDatabaseName(database?.name ?? "");
+    await tx.$executeRaw`TRUNCATE TABLE time_logs, tasks, sessions, users CASCADE`;
+  });
 }
 
 export interface TestUser {

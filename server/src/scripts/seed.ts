@@ -2,8 +2,9 @@
  * Seeds a demo account with realistic tasks and a week of time entries, so reviewers land
  * on a populated task list, summary and chart.
  *
- *   npm run db:seed                       (development, via tsx)
- *   node dist/scripts/seed.js             (after `npm run build`, e.g. on Render)
+ *   npm run db:seed                       (from the repo root, via tsx)
+ *   node dist/scripts/seed.js             (from server/ after `npm run build`)
+ * Set DATABASE_URL to the direct Neon connection string to seed the deployed database.
  *
  * Only the demo account is touched: it is deleted (with its sessions, tasks and entries)
  * and recreated, so running it again resets the demo to a fresh state.

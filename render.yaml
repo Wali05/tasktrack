@@ -26,10 +26,9 @@ services:
       # Exact origin(s) of the deployed client, comma-separated, e.g. https://tasktrack.vercel.app
       - key: CLIENT_ORIGINS
         sync: false
-      # Number of reverse proxies in front of the app, so per-IP rate limits see the real
-      # client IP. Render's own proxy is one hop; see README › Deployment before changing it.
+      # The Vercel rewrite and Render's proxy are two hops in front of Express.
       - key: TRUST_PROXY
-        value: "1"
+        value: "2"
       - key: SESSION_TTL_DAYS
         value: "7"
       # Optional AI suggestions (OpenAI-compatible). Must be https in production.

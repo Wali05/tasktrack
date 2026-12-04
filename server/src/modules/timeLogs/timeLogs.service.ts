@@ -1,5 +1,5 @@
 import { withTransaction } from "../../db/prisma.js";
-import { isExclusionViolation, isUniqueViolation, TIME_LOG_OVERLAP_CONSTRAINT } from "../../lib/dbErrors.js";
+import { isExclusionViolation, isTransactionWriteConflict, isUniqueViolation } from "../../lib/dbErrors.js";
 import { ConflictError, createFieldErrors, NotFoundError, ValidationError } from "../../lib/errors.js";
 import { taskRepository } from "../../repositories/task.repository.js";
 import { timeLogRepository } from "../../repositories/timeLog.repository.js";
@@ -10,6 +10,7 @@ export const MAX_ENTRY_MS = 24 * 60 * 60 * 1000;
 
 const TASK_NOT_FOUND = "Task not found";
 const TIME_LOG_NOT_FOUND = "Time log not found";
+const MAX_EDIT_ATTEMPTS = 3;
 
 /** 409 carrying the running entry so the client can offer to switch to the new task. */
 function timerAlreadyRunning(running: RunningTimerDto | null, sameTask: boolean): ConflictError {
@@ -22,7 +23,7 @@ function timerAlreadyRunning(running: RunningTimerDto | null, sameTask: boolean)
 
 /** 409 naming the entry that the requested range would overlap. */
 async function overlapConflict(userId: string, start: Date, end: Date | null, excludeId?: string): Promise<ConflictError> {
-  const [other] = await timeLogRepository.findOverlapping(userId, start, end, excludeId);
+  const other = await timeLogRepository.findOverlapping(userId, start, end, excludeId);
   return new ConflictError(
     other
       ? `This would overlap your ${other.endTime ? "time entry" : "running timer"} on “${other.task.title}”. Time entries can't overlap.`
@@ -35,6 +36,7 @@ async function overlapConflict(userId: string, start: Date, end: Date | null, ex
 export const timeLogsService = {
   /** Starts a timer on the task, stamped with the server's clock. */
   async start(userId: string, taskId: string): Promise<{ timeLog: TimeLogDto; taskStatus: string }> {
+    let startTime: Date | undefined;
     try {
       return await withTransaction(async (tx) => {
         const task = await taskRepository.lockOwned(tx, userId, taskId);
@@ -47,7 +49,8 @@ export const timeLogsService = {
         const running = await timeLogRepository.findRunning(userId, tx);
         if (running) throw timerAlreadyRunning(toRunningTimerDto(running), running.taskId === taskId);
 
-        const log = await timeLogRepository.createRunning({ userId, taskId, startTime: new Date() }, tx);
+        startTime = new Date();
+        const log = await timeLogRepository.createRunning({ userId, taskId, startTime }, tx);
 
         let taskStatus: string = task.status;
         if (task.status === "PENDING") {
@@ -60,12 +63,13 @@ export const timeLogsService = {
       // A concurrent start won the race between our check and insert: the database
       // rejected ours via the one-running-timer index or the no-overlap constraint
       // (whichever Postgres checks first). Report it like the normal conflict.
-      if (isUniqueViolation(err) || isExclusionViolation(err, TIME_LOG_OVERLAP_CONSTRAINT)) {
+      const uniqueViolation = isUniqueViolation(err);
+      if (startTime && (uniqueViolation || isExclusionViolation(err))) {
         const running = await timeLogRepository.findRunning(userId);
-        if (running || isUniqueViolation(err)) {
+        if (running || uniqueViolation) {
           throw timerAlreadyRunning(running ? toRunningTimerDto(running) : null, running?.taskId === taskId);
         }
-        throw await overlapConflict(userId, new Date(), null);
+        throw await overlapConflict(userId, startTime, null);
       }
       throw err;
     }
@@ -99,42 +103,46 @@ export const timeLogsService = {
   },
 
   async update(userId: string, id: string, input: UpdateTimeLogInput): Promise<TimeLogDto> {
-    let requested: { startTime: Date; endTime: Date } | undefined;
-    try {
-      return await withTransaction(async (tx) => {
-        // Lock first, then read: a concurrent edit of the other bound waits here and then
-        // merges with this one's committed result instead of overwriting it.
-        const existing = await timeLogRepository.lockOwned(tx, userId, id);
-        if (!existing) throw new NotFoundError(TIME_LOG_NOT_FOUND);
-        if (existing.endTime === null) {
-          throw new ConflictError("A running entry cannot be edited; stop the timer first", "TIMER_RUNNING");
-        }
+    for (let attempt = 1; ; attempt++) {
+      let requested: { startTime: Date; endTime: Date } | undefined;
+      try {
+        return await withTransaction(async (tx) => {
+          // Lock first, then read: a concurrent edit of the other bound waits here and then
+          // merges with this one's committed result instead of overwriting it.
+          const existing = await timeLogRepository.lockOwned(tx, userId, id);
+          if (!existing) throw new NotFoundError(TIME_LOG_NOT_FOUND);
+          if (existing.endTime === null) {
+            throw new ConflictError("A running entry cannot be edited; stop the timer first", "TIMER_RUNNING");
+          }
 
-        const startTime = input.startTime ?? existing.startTime;
-        const endTime = input.endTime ?? existing.endTime;
-        const fields = createFieldErrors();
-        const field = input.endTime ? "endTime" : "startTime";
-        if (endTime.getTime() <= startTime.getTime()) {
-          fields[field] = ["End time must be after start time"];
-        } else if (endTime.getTime() - startTime.getTime() > MAX_ENTRY_MS) {
-          fields[field] = ["An entry cannot be longer than 24 hours"];
-        }
-        if (endTime.getTime() > Date.now()) {
-          (fields.endTime ??= []).push("End time cannot be in the future");
-        }
-        if (Object.keys(fields).length > 0) throw new ValidationError(fields);
+          const startTime = input.startTime ?? existing.startTime;
+          const endTime = input.endTime ?? existing.endTime;
+          const fields = createFieldErrors();
+          const field = input.endTime ? "endTime" : "startTime";
+          if (endTime.getTime() <= startTime.getTime()) {
+            fields[field] = ["End time must be after start time"];
+          } else if (endTime.getTime() - startTime.getTime() > MAX_ENTRY_MS) {
+            fields[field] = ["An entry cannot be longer than 24 hours"];
+          }
+          if (endTime.getTime() > Date.now()) {
+            (fields.endTime ??= []).push("End time cannot be in the future");
+          }
+          if (Object.keys(fields).length > 0) throw new ValidationError(fields);
 
-        requested = { startTime, endTime };
-        // Overlaps with the user's other entries (incl. the running one) are rejected by
-        // the time_logs_no_overlap exclusion constraint.
-        await timeLogRepository.updateStopped(userId, id, { startTime, endTime }, tx);
-        return toTimeLogDto({ ...existing, startTime, endTime });
-      });
-    } catch (err) {
-      if (requested && isExclusionViolation(err, TIME_LOG_OVERLAP_CONSTRAINT)) {
-        throw await overlapConflict(userId, requested.startTime, requested.endTime, id);
+          requested = { startTime, endTime };
+          // The time_logs_no_overlap constraint also covers the running entry.
+          await timeLogRepository.updateStopped(userId, id, requested, tx);
+          return toTimeLogDto({ ...existing, ...requested });
+        });
+      } catch (err) {
+        // Competing edits can deadlock in the exclusion constraint. Retry from a fresh
+        // transaction so PostgreSQL can check the range against the committed winner.
+        if (attempt < MAX_EDIT_ATTEMPTS && isTransactionWriteConflict(err)) continue;
+        if (requested && isExclusionViolation(err)) {
+          throw await overlapConflict(userId, requested.startTime, requested.endTime, id);
+        }
+        throw err;
       }
-      throw err;
     }
   },
 

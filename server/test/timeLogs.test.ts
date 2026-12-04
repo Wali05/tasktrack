@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "../src/db/prisma.js";
+import { Prisma } from "../src/generated/prisma/client.js";
+import { timeLogsService } from "../src/modules/timeLogs/timeLogs.service.js";
+import { timeLogRepository } from "../src/repositories/timeLog.repository.js";
 import { as, createTask, createUser, insertLog, resetDb, type TestUser } from "./helpers.js";
 
 let user: TestUser;
@@ -8,6 +11,9 @@ beforeEach(async () => {
   await resetDb();
   user = await createUser("Logs");
   taskId = (await createTask(user)).id;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const patch = (id: string, body: object, u = user) => as(u).patch(`/api/time-logs/${id}`, body);
@@ -80,6 +86,33 @@ describe("no overlapping entries", () => {
     expect(res.status).toBe(409);
   });
 
+  it("skips empty ranges when naming the conflicting entry", async () => {
+    await insertLog(user, taskId, "2026-12-01T09:45:00Z", "2026-12-01T09:45:00Z");
+    const conflicting = await insertLog(user, taskId, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z");
+    const edited = await insertLog(user, taskId, "2026-12-01T11:00:00Z", "2026-12-01T12:00:00Z");
+    const res = await patch(edited.id, { startTime: "2026-12-01T09:30:00Z" });
+    expect(res.status).toBe(409);
+    expect(res.body.error.details.conflictingEntry.id).toBe(conflicting.id);
+  });
+
+  it("maps SQLSTATE 23P01 to an overlap conflict with a localized message", async () => {
+    const conflicting = await insertLog(user, taskId, "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z");
+    const edited = await insertLog(user, taskId, "2026-12-01T11:00:00Z", "2026-12-01T12:00:00Z");
+    const message = "Conflit avec la contrainte d’exclusion « time_logs_no_overlap »";
+    vi.spyOn(timeLogRepository, "updateStopped").mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError(message, {
+        code: "P2039",
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { originalCode: "23P01", originalMessage: message } } },
+      }),
+    );
+
+    const res = await patch(edited.id, { startTime: "2026-12-01T09:30:00Z" });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("TIME_LOG_OVERLAP");
+    expect(res.body.error.details.conflictingEntry.id).toBe(conflicting.id);
+  });
+
   it("treats the running entry as open-ended", async () => {
     const other = await createTask(user, "Other");
     const stopped = await insertLog(user, taskId, hoursAgo(5), hoursAgo(4));
@@ -128,5 +161,39 @@ describe("concurrent edits", () => {
         `${day}T10:30:00.000Z`,
       ]);
     }
+  });
+
+  it("retries a deadlocked edit and reports the entry that won the gap", async () => {
+    const winner = await insertLog(user, taskId, "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z");
+    const loser = await insertLog(user, taskId, "2026-12-01T13:00:00Z", "2026-12-01T14:00:00Z");
+    const gap = { startTime: "2026-12-01T11:00:00Z", endTime: "2026-12-01T12:00:00Z" };
+    const lock = vi.spyOn(timeLogRepository, "lockOwned");
+    vi.spyOn(timeLogRepository, "updateStopped").mockImplementationOnce(async () => {
+      // Commit the competing edit before surfacing the adapter's deadlock error.
+      expect((await patch(winner.id, gap)).status).toBe(200);
+      throw new Prisma.PrismaClientKnownRequestError("Transaction deadlock", {
+        code: "P2034",
+        clientVersion: Prisma.prismaVersion.client,
+      });
+    });
+
+    const res = await patch(loser.id, gap);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("TIME_LOG_OVERLAP");
+    expect(res.body.error.details.conflictingEntry.id).toBe(winner.id);
+    expect(lock.mock.calls.map(([, , id]) => id)).toEqual([loser.id, winner.id, loser.id]);
+    expect(lock.mock.calls[2]![0]).not.toBe(lock.mock.calls[0]![0]);
+  });
+
+  it("stops retrying after three transaction write conflicts", async () => {
+    const log = await insertLog(user, taskId, "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z");
+    const deadlock = new Prisma.PrismaClientKnownRequestError("Transaction deadlock", {
+      code: "P2034",
+      clientVersion: Prisma.prismaVersion.client,
+    });
+    const update = vi.spyOn(timeLogRepository, "updateStopped").mockRejectedValue(deadlock);
+
+    await expect(timeLogsService.update(user.id, log.id, { endTime: new Date("2026-12-01T10:30:00Z") })).rejects.toBe(deadlock);
+    expect(update).toHaveBeenCalledTimes(3);
   });
 });

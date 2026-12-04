@@ -132,7 +132,7 @@ The test suite probes every task, timer and time-entry route as a second user (s
 - **Server-stamped times.** Start and stop take no body. The server records both times, and the client never sends a timestamp.
 - **Starting while another timer runs.** Returns 409 `TIMER_ALREADY_RUNNING` with the running entry, so the UI can offer to switch. Concurrent starts on the same task are serialised by a row lock on that task. Starts on different tasks can race past the application's check; the database constraint then rejects all but one, and those requests also get the clean 409, never a 500.
 - **Status changes.** Starting a timer on a Pending task moves it to In progress. Completing a task stops its timer. A Completed task must be reopened before tracking more time.
-- **Editing entries.** Edits lock the entry row, so two concurrent edits to opposite ends of an entry are applied one after the other rather than one overwriting the other. Running entries can't be edited or deleted.
+- **Editing entries.** Edits lock the entry row, so concurrent changes to opposite ends of the same entry both apply. If edits to different entries deadlock in the exclusion constraint, the API retries the transaction up to twice. An overlap with the committed entry returns 409. Running entries can't be edited or deleted.
 - **Live elapsed time.** The client computes it from the server's `startTime` and a clock that re-renders every second. Nothing accumulates ticks.
   - The timer endpoints also return `serverTime`. The client measures its offset from the server clock and corrects for it, so a device whose clock is a few minutes off still shows the right duration.
   - The current-timer query refetches every 60 seconds and on window focus. When the running entry changes or disappears (for example, stopped on another device), the affected tasks, their entries and the summaries are refreshed.
@@ -268,7 +268,7 @@ The suite runs Vitest and Supertest against the Express app in-process, backed b
 - **Test database.** It uses its own database, `tasktrack_test` on the same server by default. Override it with `TEST_DATABASE_URL`.
   - Global setup creates the database if it's missing, which needs `CREATEDB`. Without that privilege, create it yourself and give it to the role.
   - Global setup then applies the migrations.
-  - The suite refuses to run against any database whose name doesn't end in `_test`.
+  - The suite requires a database name ending in `_test`. Before truncating tables, the reset helper checks PostgreSQL's current database name on the same connection.
   - The app under test never loads `server/.env`. (The `prisma migrate deploy` step reads it through `prisma.config.ts`, but a variable already set, such as the test `DATABASE_URL`, is never overridden.)
 - **Isolation.** Test files run one at a time, and each one resets its own tables.
 - **AI provider.** Mocked at the HTTP layer by a small local server on port 47231; change it with `TEST_AI_PORT`.
@@ -313,12 +313,19 @@ Environment variables:
 | `NODE_ENV` | `production` (set by the Blueprint) |
 | `DATABASE_URL` | The Neon direct connection string |
 | `CLIENT_ORIGINS` | The exact client origin(s), comma-separated, e.g. `https://tasktrack.vercel.app`. Used for CORS and the origin check; required in production. |
-| `TRUST_PROXY` | Number of reverse proxies in front of the app, so per-IP rate limits see the client's address. The Blueprint sets `1`, for Render's own proxy. If all browser traffic comes through the Vercel rewrite, there's one more hop in front of Render; adjust the value and confirm that the client IP the API sees is right. `true` is rejected, because it would let clients spoof their IP. |
+| `TRUST_PROXY` | The Blueprint sets `2` for the Vercel rewrite followed by Render's proxy, so per-IP rate limits use the client's address. Set it to `1` for a Render-only deployment. A fixed hop count assumes the same proxy path length for client requests. [Express proxy settings](https://expressjs.com/en/guide/behind-proxies/) |
 | `SESSION_TTL_DAYS` | Default `7` |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | Optional. `AI_BASE_URL` must be https in production. |
 | `AI_TIMEOUT_MS` | Optional; default `8000` |
 
-To seed the demo account on Render, run `cd server && node dist/scripts/seed.js` from the service's shell, or as a one-off job.
+After the API has applied its migrations, seed the demo account locally from the repository root. Use the same direct Neon connection string you set on Render. Render's free web service has no shell access. [Render shell access](https://render.com/docs/ssh)
+
+```bash
+npm ci --include=dev
+NODE_ENV=development DATABASE_URL='postgresql://ROLE:PASSWORD@HOST/DATABASE?sslmode=require' npm run db:seed
+```
+
+Replace the placeholder URL with the full string copied from Neon. The command runs the seed script via `tsx`, and the supplied `DATABASE_URL` takes precedence over `server/.env`. Rerunning it replaces the demo account and its data.
 
 ### 3. Client (Vercel)
 

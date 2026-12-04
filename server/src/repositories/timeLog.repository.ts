@@ -69,21 +69,28 @@ export const timeLogRepository = {
   },
 
   /**
-   * The user's entries (other than `excludeId`) overlapping [start, end); a running entry
-   * is open-ended. Mirrors the time_logs_no_overlap constraint, to explain a conflict.
+   * The first of the user's entries overlapping [start, end), excluding the edited row.
+   * The constraint uses the same predicate, including empty and open-ended ranges.
    */
-  findOverlapping(userId: string, start: Date, end: Date | null, excludeId?: string, db: DbClient = prisma) {
-    return db.timeLog.findMany({
-      where: {
-        userId,
-        ...(excludeId && { id: { not: excludeId } }),
-        ...(end && { startTime: { lt: end } }),
-        OR: [{ endTime: null }, { endTime: { gt: start } }],
-      },
-      select: timeLogWithTaskSelect,
-      orderBy: { startTime: "asc" },
-      take: 1,
-    });
+  async findOverlapping(
+    userId: string,
+    start: Date,
+    end: Date | null,
+    excludeId?: string,
+    db: DbClient = prisma,
+  ): Promise<TimeLogWithTask | null> {
+    const rows = await db.$queryRaw<TimeLogWithTask[]>`
+      SELECT l.id, l.task_id AS "taskId", l.start_time AS "startTime",
+             l.end_time AS "endTime", l.created_at AS "createdAt",
+             json_build_object('id', t.id, 'title', t.title, 'status', t.status) AS task
+      FROM time_logs l
+      JOIN tasks t ON t.id = l.task_id AND t.user_id = l.user_id
+      WHERE l.user_id = ${userId}::uuid
+        AND l.id IS DISTINCT FROM ${excludeId ?? null}::uuid
+        AND tstzrange(l.start_time, l.end_time, '[)') && tstzrange(${start}::timestamptz, ${end}::timestamptz, '[)')
+      ORDER BY l.start_time ASC
+      LIMIT 1`;
+    return rows[0] ?? null;
   },
 
   /** Updates a stopped entry; running entries are never matched. Returns whether a row changed. */
