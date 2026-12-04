@@ -163,3 +163,5 @@ kill $(ps -eo pid,args | awk '/node .*concurrently/ && !/awk/ {prin`
 Checked: typecheck clean. With curl: a cross-origin logout (`Origin: https://evil.example`) got 403 and the session was still valid afterwards; five wrong-password logins returned 401, and the sixth returned 429; helmet headers were present (CSP, HSTS, nosniff, X-Frame-Options). The trade-off answer on CSRF matched what I wanted (Origin allowlist, because production is same-origin through a rewrite). I agreed to keep 409 on signup for now.
 
 Claude also found and fixed a real bug I hadn't asked about. The local Postgres runs in Asia/Kolkata, and the Prisma pg adapter was writing timestamps without an offset, so they were stored 5h30m off. Pinning the connection to UTC fixed it. This matters a lot for the timer later, so I'm keeping it.
+
+Second-opinion review: [reviews/02-astra.md](reviews/02-astra.md)
