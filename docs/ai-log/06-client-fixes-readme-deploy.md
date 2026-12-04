@@ -188,7 +188,7 @@ echo "=== compiled `
 Claude hit its 5-hour usage limit at the very end of this step (the final reply is just the limit notice). By then it had finished the client fixes, seed script, deploy config, README and screenshots, and was re-checking from a fresh copy. Its trace above shows the work and that last check. I verified the state myself before committing:
 - `npm run typecheck`: clean. `npm test`: 8 files, 123 tests passed. `npm run build`: OK.
 - `npm run db:seed` created the demo account (7 tasks, 16 time entries).
-- Ran my security curl script against the API on :4000 (full output in ../security-results.md):
+- Ran my security curl script against the API on :4000 (full output in [security-results.md](security-results.md)):
   - Cookie is HttpOnly and SameSite=Lax.
   - The password is stored as bcrypt `$2b$12$`, and the session cookie value never appears in the sessions table (only its hash).
   - User B gets 404 on every route for A's task, timer and logs.
