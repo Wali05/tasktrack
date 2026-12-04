@@ -1,6 +1,6 @@
-/** Mirrors the server's error body: { error: { code, message, fields? } }. */
+/** Mirrors the server's error body: { error: { code, message, fields?, details? } }. */
 export interface ApiErrorBody {
-  error: { code: string; message: string; fields?: Record<string, string[]> };
+  error: { code: string; message: string; fields?: Record<string, string[]>; details?: Record<string, unknown> };
 }
 
 export class ApiError extends Error {
@@ -9,6 +9,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly fields?: Record<string, string[]>,
+    /** Extra context, e.g. { runningTimer } on a 409 TIMER_ALREADY_RUNNING. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -51,7 +53,7 @@ async function request<T>(method: Method, path: string, body?: unknown, signal?:
   const data: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
     if (isApiErrorBody(data)) {
-      throw new ApiError(res.status, data.error.code, data.error.message, data.error.fields);
+      throw new ApiError(res.status, data.error.code, data.error.message, data.error.fields, data.error.details);
     }
     throw new ApiError(res.status, "UNKNOWN_ERROR", `Request failed with status ${res.status}`);
   }

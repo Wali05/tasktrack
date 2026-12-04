@@ -5,8 +5,12 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { requireTrustedOrigin } from "./middleware/originCheck.js";
+import { requireAuth } from "./middleware/requireAuth.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import { summaryRouter } from "./modules/summary/summary.routes.js";
+import { tasksRouter } from "./modules/tasks/tasks.routes.js";
+import { timeLogsRouter, timerRouter } from "./modules/timeLogs/timeLogs.routes.js";
 
 export function createApp(): Express {
   const app = express();
@@ -25,8 +29,11 @@ export function createApp(): Express {
   const api = Router();
   api.use("/health", healthRouter);
   api.use("/auth", authRouter);
-  // Future protected routers mount here with requireAuth, e.g.:
-  //   api.use("/tasks", requireAuth, tasksRouter);
+  // Everything below requires a valid session.
+  api.use("/tasks", requireAuth, tasksRouter);
+  api.use("/time-logs", requireAuth, timeLogsRouter);
+  api.use("/timer", requireAuth, timerRouter);
+  api.use("/summary", requireAuth, summaryRouter);
 
   app.use("/api", api);
   app.use(notFoundHandler);
