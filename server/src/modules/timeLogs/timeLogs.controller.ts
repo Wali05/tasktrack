@@ -9,19 +9,20 @@ export const timeLogsController = {
   async start(req: Request, res: Response): Promise<void> {
     const { id } = parseParams(idParamsSchema, req);
     parseBody(emptyBodySchema, req);
-    res.status(201).json(await timeLogsService.start(getAuth(req).user.id, id));
+    // serverTime lets clients measure their clock offset and show skew-free elapsed time.
+    res.status(201).json({ ...(await timeLogsService.start(getAuth(req).user.id, id)), serverTime: new Date() });
   },
 
   /** POST /tasks/:id/timer/stop (no body: the server stamps the end time) */
   async stop(req: Request, res: Response): Promise<void> {
     const { id } = parseParams(idParamsSchema, req);
     parseBody(emptyBodySchema, req);
-    res.json({ timeLog: await timeLogsService.stop(getAuth(req).user.id, id) });
+    res.json({ timeLog: await timeLogsService.stop(getAuth(req).user.id, id), serverTime: new Date() });
   },
 
-  /** GET /timer/current → { runningTimer: … | null } */
+  /** GET /timer/current → { runningTimer: … | null, serverTime } */
   async current(req: Request, res: Response): Promise<void> {
-    res.json({ runningTimer: await timeLogsService.current(getAuth(req).user.id) });
+    res.json({ runningTimer: await timeLogsService.current(getAuth(req).user.id), serverTime: new Date() });
   },
 
   /** GET /tasks/:id/time-logs */

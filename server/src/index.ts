@@ -6,6 +6,19 @@ import { startSessionCleanup } from "./modules/auth/sessionCleanup.js";
 /** Max time to let in-flight requests finish before forcibly closing sockets. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
+// Session-level settings (the UTC time zone pinned in db/prisma.ts) are not reliable through
+// a transaction-mode pooler such as Neon's "-pooler" endpoint. Warn loudly if it looks like one.
+try {
+  if (new URL(env.DATABASE_URL).hostname.includes("-pooler")) {
+    console.warn(
+      "DATABASE_URL looks like a pooled (PgBouncer) endpoint. Use the direct connection string, " +
+        "or run ALTER ROLE <role> SET timezone = 'UTC' once; see README › Deployment.",
+    );
+  }
+} catch {
+  // not a parseable URL; the pool will report a real problem on first use
+}
+
 const server = createApp().listen(env.PORT, () => {
   console.log(`API listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
 });

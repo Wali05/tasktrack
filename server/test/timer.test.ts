@@ -23,10 +23,14 @@ describe("start and stop", () => {
     const started = await start(task.id);
     expect(started.status).toBe(201);
     expect(started.body.timeLog).toMatchObject({ startTime: "2026-12-04T09:00:00.000Z", endTime: null, isRunning: true });
+    expect(started.body.serverTime).toBe("2026-12-04T09:00:00.000Z");
+    const current = await as(user).get("/api/timer/current");
+    expect(current.body.serverTime).toBe("2026-12-04T09:00:00.000Z");
 
     vi.setSystemTime(new Date("2026-12-04T09:01:30.400Z"));
     const stopped = await stop(task.id);
     expect(stopped.status).toBe(200);
+    expect(stopped.body.serverTime).toBe("2026-12-04T09:01:30.400Z");
     expect(stopped.body.timeLog).toMatchObject({
       startTime: "2026-12-04T09:00:00.000Z",
       endTime: "2026-12-04T09:01:30.400Z",
