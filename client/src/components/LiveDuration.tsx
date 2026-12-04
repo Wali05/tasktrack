@@ -1,10 +1,11 @@
 import { useNow } from "../hooks/useNow.ts";
+import { useServerOffset } from "../lib/serverClock.ts";
 import { describeDuration, formatClock, formatDuration, secondsSince } from "../lib/format.ts";
 
 interface LiveDurationProps {
   /** Seconds already accounted for (e.g. stopped entries). */
   baseSeconds?: number;
-  /** ISO start of a running timer; elapsed time since then is added live. */
+  /** ISO start of a running timer (server clock); elapsed time since then is added live. */
   runningSince?: string | null | undefined;
   /** Client-clock anchor (ms) instead of a server timestamp, for skew-free additions. */
   runningSinceMs?: number | null | undefined;
@@ -46,8 +47,13 @@ function Ticking({
   format: "clock" | "compact";
   className?: string | undefined;
 }) {
-  const now = useNow();
-  const elapsed = since ? secondsSince(since, now) : Math.max(0, Math.floor((now - (sinceMs ?? now)) / 1000));
+  const deviceNow = useNow();
+  const offset = useServerOffset();
+  // A server timestamp is compared with server-clock now (device clock + measured offset);
+  // a client-side anchor (sinceMs) is compared with the device clock.
+  const elapsed = since
+    ? secondsSince(since, deviceNow + offset)
+    : Math.max(0, Math.floor((deviceNow - (sinceMs ?? deviceNow)) / 1000));
   const total = base + elapsed;
   // role="timer" is not announced on every change, so screen readers aren't flooded.
   return (

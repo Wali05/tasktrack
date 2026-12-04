@@ -136,7 +136,7 @@ function EditTimeLogRow({ log, onDone }: { log: TimeLog; onDone: () => void }) {
   return (
     <li className="bg-slate-50 px-4 py-4">
       <form onSubmit={submit} className="space-y-3" noValidate>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField label="Start time" type="datetime-local" step={1} value={start} onChange={(e) => setStart(e.target.value)} errors={fields.startTime} required autoFocus />
           <TextField label="End time" type="datetime-local" step={1} value={end} onChange={(e) => setEnd(e.target.value)} errors={fields.endTime} required />
         </div>

@@ -67,7 +67,7 @@ export function SummaryPage() {
                 <Stat label="Still open">{s.openTasks.length}</Stat>
               </dl>
 
-              <div className="grid gap-6 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 <Card title="Time per task" className="lg:col-span-2">
                   {s.tasksWorkedOn.length === 0 ? (
                     <EmptyState title="No time tracked today yet">Start a timer on a task and it will show up here.</EmptyState>

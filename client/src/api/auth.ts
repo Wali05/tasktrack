@@ -2,7 +2,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api.ts";
 import type { User } from "../lib/types.ts";
 import { queryKeys } from "./keys.ts";
-import { queryClient } from "./queryClient.ts";
+import { broadcastAuth } from "../lib/authChannel.ts";
+import { clearUserData, markSignedOut, queryClient } from "./queryClient.ts";
 
 /** The signed-in user, or null when the session is missing/expired (401). */
 export function useMe() {
@@ -22,8 +23,9 @@ export function useMe() {
 
 /** Start from a clean cache so nothing from a previous session is ever shown. */
 function signedIn(user: User) {
-  queryClient.clear();
+  clearUserData();
   queryClient.setQueryData(queryKeys.me, user);
+  broadcastAuth("login");
 }
 
 export function useLogin() {
@@ -41,12 +43,17 @@ export function useSignup() {
   });
 }
 
+/**
+ * Signs out only after the server confirms (204) that the session is deleted. On any
+ * other failure the user stays signed in, because the cookie is still valid, and the
+ * caller shows a retryable error.
+ */
 export function useLogout() {
   return useMutation({
     mutationFn: () => api.post<void>("/auth/logout"),
-    onSettled: () => {
-      queryClient.clear();
-      queryClient.setQueryData(queryKeys.me, null);
+    onSuccess: () => {
+      markSignedOut();
+      broadcastAuth("logout");
     },
   });
 }

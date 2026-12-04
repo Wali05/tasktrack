@@ -3,13 +3,19 @@ import { IconButton } from "./Button.tsx";
 import { XIcon } from "./icons.tsx";
 
 type Tone = "success" | "error" | "info";
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 interface Toast {
   id: number;
   tone: Tone;
   message: string;
+  action?: ToastAction | undefined;
 }
 
-const ToastContext = createContext<((message: string, tone?: Tone) => void) | null>(null);
+type ShowToast = (message: string, tone?: Tone, action?: ToastAction) => void;
+const ToastContext = createContext<ShowToast | null>(null);
 
 const toneClass: Record<Tone, string> = {
   success: "border-emerald-200 bg-emerald-50 text-emerald-900",
@@ -24,10 +30,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const dismiss = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
   const show = useCallback(
-    (message: string, tone: Tone = "info") => {
+    (message: string, tone: Tone = "info", action?: ToastAction) => {
       const id = nextId.current++;
-      setToasts((all) => [...all.slice(-1), { id, tone, message }]); // at most two on screen
-      window.setTimeout(() => dismiss(id), tone === "error" ? 7000 : 3000);
+      setToasts((all) => [...all.slice(-1), { id, tone, message, action }]); // at most two on screen
+      window.setTimeout(() => dismiss(id), action ? 15000 : tone === "error" ? 7000 : 3000);
     },
     [dismiss],
   );
@@ -47,6 +53,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             className={`pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg ${toneClass[t.tone]}`}
           >
             <p className="flex-1">{t.message}</p>
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  dismiss(t.id);
+                  t.action?.onClick();
+                }}
+                className="-my-0.5 shrink-0 rounded-md px-2 py-0.5 text-sm font-semibold underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+              >
+                {t.action.label}
+              </button>
+            )}
             <IconButton label="Dismiss notification" icon={<XIcon />} onClick={() => dismiss(t.id)} className="-my-1 -mr-2 h-6" />
           </div>
         ))}

@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { useDeleteTask, useUpdateTask } from "../api/tasks.ts";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useDeleteTask, useUpdateTask, type UpdateTaskInput } from "../api/tasks.ts";
 import { fieldErrorsOf } from "../lib/api.ts";
 import { formatDuration } from "../lib/format.ts";
 import { STATUS_LABEL, TASK_STATUSES, type Task, type TaskStatus } from "../lib/types.ts";
@@ -16,10 +16,14 @@ export function EditTaskDialog({ task, open, onClose }: { task: Task; open: bool
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? "");
   const [status, setStatus] = useState<TaskStatus>(task.status);
+  // The values the form opened with; only fields that differ from these are sent, so a
+  // concurrent change elsewhere (e.g. completed in another tab) isn't overwritten.
+  const initial = useRef({ title: task.title, description: task.description ?? "", status: task.status });
 
   // Re-seed the form each time the dialog opens.
   useEffect(() => {
     if (open) {
+      initial.current = { title: task.title, description: task.description ?? "", status: task.status };
       setTitle(task.title);
       setDescription(task.description ?? "");
       setStatus(task.status);
@@ -29,8 +33,13 @@ export function EditTaskDialog({ task, open, onClose }: { task: Task; open: bool
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    const changes: UpdateTaskInput = {};
+    if (title !== initial.current.title) changes.title = title;
+    if (description !== initial.current.description) changes.description = description.trim() ? description : null;
+    if (status !== initial.current.status) changes.status = status;
+    if (Object.keys(changes).length === 0) return onClose();
     update.mutate(
-      { id: task.id, title, description: description.trim() ? description : null, status },
+      { id: task.id, ...changes },
       {
         onSuccess: () => {
           toast("Task updated", "success");
