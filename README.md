@@ -2,7 +2,7 @@
 
 A task and time-tracking web app. Users sign up, describe tasks in plain language (with an optional AI-suggested title and description), track time on them with a start/stop timer, and see a daily productivity summary and a seven-day chart for their own time zone.
 
-**Live demo:** client: `https://<your-app>.vercel.app` · API: `https://<your-api>.onrender.com/api/health` *(replace once deployed)*
+**Live demo:** client: `https://tasktrack-ashy.vercel.app` · API: `https://tasktrack-api-uf7y.onrender.com/api/health`
 
 **Demo account** (created by `npm run db:seed`):
 
