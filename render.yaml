@@ -1,0 +1,42 @@
+# Render Blueprint for the TaskTrack API (server/). The client is deployed separately on
+# Vercel (see client/vercel.json). Secrets marked `sync: false` are entered in the Render
+# dashboard when the Blueprint is created.
+services:
+  - type: web
+    name: tasktrack-api
+    runtime: node
+    plan: free
+    # NODE_ENV=production is visible at build time, which makes npm skip devDependencies;
+    # the build needs TypeScript and the Prisma CLI, so include them explicitly.
+    buildCommand: npm ci --include=dev && npm run build -w server
+    # Apply pending migrations, then start. `prisma migrate deploy` only applies migrations
+    # that haven't run yet and holds an advisory lock while doing so, so repeating it on
+    # every start is safe. (Render's preDeployCommand is the cleaner place for this, but it
+    # is only available on paid instance types.)
+    startCommand: npm run db:deploy -w server && npm run start -w server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # Neon *direct* connection string (host without "-pooler"), with sslmode=require.
+      - key: DATABASE_URL
+        sync: false
+      # Exact origin(s) of the deployed client, comma-separated, e.g. https://tasktrack.vercel.app
+      - key: CLIENT_ORIGINS
+        sync: false
+      # Number of reverse proxies in front of the app, so per-IP rate limits see the real
+      # client IP. Render's own proxy is one hop; see README › Deployment before changing it.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SESSION_TTL_DAYS
+        value: "7"
+      # Optional AI suggestions (OpenAI-compatible). Must be https in production.
+      # Leave unset to always use the non-AI fallback.
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false
