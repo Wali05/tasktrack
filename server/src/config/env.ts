@@ -4,12 +4,53 @@ import { z } from "zod";
 // Load server/.env if present (Node's built-in loader; real env vars take precedence).
 if (existsSync(".env")) process.loadEnvFile(".env");
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(4000),
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
-});
+/** Comma-separated list of exact origins, e.g. "https://app.example.com,http://localhost:5173". */
+const originList = z
+  .string()
+  .transform((raw) => raw.split(",").map((s) => s.trim()).filter(Boolean))
+  .pipe(
+    z
+      .array(
+        z.string().refine((value) => {
+          try {
+            return new URL(value).origin === value;
+          } catch {
+            return false;
+          }
+        }, "Each origin must be scheme://host[:port] with no path or trailing slash"),
+      )
+      .min(1, "At least one origin is required"),
+  );
+
+/**
+ * Express "trust proxy": a hop count ("1"), "false", or an IP/subnet/preset list
+ * ("loopback, 10.0.0.0/8"). "true" is rejected: it trusts any X-Forwarded-For,
+ * which would let clients spoof their IP and bypass per-IP rate limits.
+ */
+const trustProxy = z
+  .string()
+  .trim()
+  .refine((v) => v.toLowerCase() !== "true", 'TRUST_PROXY=true is unsafe; use a hop count such as "1"')
+  .transform((v): number | string | false =>
+    v === "" || v.toLowerCase() === "false" ? false : /^\d+$/.test(v) ? Number(v) : v,
+  );
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    PORT: z.coerce.number().int().positive().default(4000),
+    DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+    SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
+    CLIENT_ORIGINS: originList.optional(),
+    TRUST_PROXY: trustProxy.default(false),
+  })
+  .transform((e, ctx) => {
+    if (!e.CLIENT_ORIGINS && e.NODE_ENV === "production") {
+      ctx.addIssue({ code: "custom", path: ["CLIENT_ORIGINS"], message: "CLIENT_ORIGINS is required in production" });
+      return z.NEVER;
+    }
+    return { ...e, CLIENT_ORIGINS: e.CLIENT_ORIGINS ?? ["http://localhost:5173"] };
+  });
 
 const parsed = envSchema.safeParse(process.env);
 if (!parsed.success) {

@@ -1,0 +1,66 @@
+import type { Request, RequestHandler } from "express";
+import { rateLimit, type Options } from "express-rate-limit";
+import { TooManyRequestsError } from "../lib/errors.js";
+import { normalizeEmail } from "../modules/auth/auth.schemas.js";
+
+/*
+ * Brute-force / credential-stuffing protection for the auth endpoints.
+ *
+ * These run after express.json() but before validation and the controller, so a
+ * limited request is rejected with 429 before any bcrypt work happens.
+ *
+ * Each endpoint has two limiters:
+ *   - per IP: caps total attempts (and bcrypt CPU) from one client.
+ *   - per normalised email: caps attempts against one account from many IPs.
+ *     For login only failed attempts count, so a user who signs in successfully
+ *     doesn't use up their own budget.
+ *
+ * Counters live in process memory (express-rate-limit's default MemoryStore). That is
+ * correct for a single API instance; running several instances needs a shared store.
+ */
+
+const MINUTE = 60_000;
+
+function emailKey(req: Request): string | undefined {
+  const body: unknown = req.body;
+  if (typeof body !== "object" || body === null || !("email" in body)) return undefined;
+  const { email } = body;
+  if (typeof email !== "string") return undefined;
+  const normalized = normalizeEmail(email);
+  return normalized.length > 0 && normalized.length <= 254 ? normalized : undefined;
+}
+
+const common: Partial<Options> = {
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  // Route 429s through the central error handler for the standard JSON error shape.
+  handler: (_req, _res, next) => next(new TooManyRequestsError()),
+};
+
+function byIp(name: string, limit: number, windowMs: number): RequestHandler {
+  // Default key generator: req.ip (honours TRUST_PROXY), with IPv6 addresses grouped by /56.
+  return rateLimit({ ...common, identifier: name, limit, windowMs });
+}
+
+function byEmail(name: string, limit: number, windowMs: number, failuresOnly: boolean): RequestHandler {
+  return rateLimit({
+    ...common,
+    identifier: name,
+    limit,
+    windowMs,
+    skipSuccessfulRequests: failuresOnly,
+    // Requests without a usable email are only IP-limited; validation rejects them anyway.
+    skip: (req) => emailKey(req) === undefined,
+    keyGenerator: (req) => emailKey(req) ?? "",
+  });
+}
+
+export const loginRateLimit: RequestHandler[] = [
+  byIp("login-ip", 20, 15 * MINUTE),
+  byEmail("login-email", 5, 15 * MINUTE, true),
+];
+
+export const signupRateLimit: RequestHandler[] = [
+  byIp("signup-ip", 10, 60 * MINUTE),
+  byEmail("signup-email", 5, 60 * MINUTE, false),
+];

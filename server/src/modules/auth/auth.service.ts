@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client.js";
 import { env } from "../../config/env.js";
+import { withTransaction, type DbClient } from "../../db/prisma.js";
 import { ConflictError, UnauthorizedError } from "../../lib/errors.js";
 import { burnPasswordCheck, hashPassword, verifyPassword } from "../../lib/password.js";
 import { generateSessionToken, hashSessionToken } from "../../lib/sessionToken.js";
@@ -15,19 +16,24 @@ export interface IssuedSession {
 
 const INVALID_CREDENTIALS = "Invalid email or password";
 
-async function issueSession(userId: string): Promise<IssuedSession> {
+async function issueSession(userId: string, db?: DbClient): Promise<IssuedSession> {
   const token = generateSessionToken();
   const expiresAt = new Date(Date.now() + env.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
-  await sessionRepository.create({ tokenHash: hashSessionToken(token), userId, expiresAt });
+  await sessionRepository.create({ tokenHash: hashSessionToken(token), userId, expiresAt }, db);
   return { token, expiresAt };
 }
 
 export const authService = {
   async signup(input: SignupInput): Promise<{ user: PublicUser; session: IssuedSession }> {
+    // Hash outside the transaction so no DB connection is held during bcrypt work.
     const passwordHash = await hashPassword(input.password);
-    let user: PublicUser;
     try {
-      user = await userRepository.create({ email: input.email, name: input.name, passwordHash });
+      // User and first session commit together: if the session insert fails, no
+      // orphaned account is left behind to block the retry with a 409.
+      return await withTransaction(async (tx) => {
+        const user = await userRepository.create({ email: input.email, name: input.name, passwordHash }, tx);
+        return { user, session: await issueSession(user.id, tx) };
+      });
     } catch (err) {
       // Unique violation on users.email — also covers concurrent signups racing each other.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -35,7 +41,6 @@ export const authService = {
       }
       throw err;
     }
-    return { user, session: await issueSession(user.id) };
   },
 
   async login(input: LoginInput): Promise<{ user: PublicUser; session: IssuedSession }> {

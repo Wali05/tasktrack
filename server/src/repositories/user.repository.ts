@@ -1,4 +1,4 @@
-import { prisma } from "../db/prisma.js";
+import { prisma, type DbClient } from "../db/prisma.js";
 import type { PublicUser } from "../types/auth.js";
 
 /** Columns safe to return to clients — never includes passwordHash. */
@@ -10,14 +10,14 @@ export const publicUserSelect = {
 } as const;
 
 export const userRepository = {
-  findByEmailWithHash(email: string) {
-    return prisma.user.findUnique({
+  findByEmailWithHash(email: string, db: DbClient = prisma) {
+    return db.user.findUnique({
       where: { email },
       select: { ...publicUserSelect, passwordHash: true },
     });
   },
 
-  create(data: { email: string; name: string; passwordHash: string }): Promise<PublicUser> {
-    return prisma.user.create({ data, select: publicUserSelect });
+  create(data: { email: string; name: string; passwordHash: string }, db: DbClient = prisma): Promise<PublicUser> {
+    return db.user.create({ data, select: publicUserSelect });
   },
 };
