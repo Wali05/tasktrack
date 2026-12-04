@@ -1,6 +1,6 @@
-import { Prisma } from "../../generated/prisma/client.js";
 import { env } from "../../config/env.js";
 import { withTransaction, type DbClient } from "../../db/prisma.js";
+import { isUniqueViolation } from "../../lib/dbErrors.js";
 import { ConflictError, UnauthorizedError } from "../../lib/errors.js";
 import { burnPasswordCheck, hashPassword, verifyPassword } from "../../lib/password.js";
 import { generateSessionToken, hashSessionToken } from "../../lib/sessionToken.js";
@@ -36,7 +36,7 @@ export const authService = {
       });
     } catch (err) {
       // Unique violation on users.email — also covers concurrent signups racing each other.
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      if (isUniqueViolation(err)) {
         throw new ConflictError("An account with this email already exists");
       }
       throw err;

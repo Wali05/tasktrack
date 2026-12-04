@@ -10,7 +10,8 @@
     "build": "npm run build -w server && npm run build -w client",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
     "db:migrate": "npm run db:migrate -w server",
-    "db:deploy": "npm run db:deploy -w server"
+    "db:deploy": "npm run db:deploy -w server",
+    "test": "npm run test -w server"
   },
   "engines": {
     "node": ">=22"

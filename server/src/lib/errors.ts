@@ -1,5 +1,14 @@
 export type FieldErrors = Record<string, string[]>;
 
+/**
+ * Field-error map with no prototype. Keys come from client input (e.g. unknown field
+ * names), so a plain object would resolve "toString", "constructor" or "__proto__" to
+ * inherited Object.prototype members instead of absent entries.
+ */
+export function createFieldErrors(): FieldErrors {
+  return Object.create(null) as FieldErrors;
+}
+
 export interface AppErrorOptions {
   /** Field-level validation messages, keyed by field path. */
   fields?: FieldErrors;

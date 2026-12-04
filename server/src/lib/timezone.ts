@@ -5,15 +5,33 @@
  * may lack legacy aliases, is irrelevant.
  */
 
+/**
+ * Formatters keyed by canonical zone name only ("asia/kolkata", "Asia/Kolkata" and
+ * "Asia/Calcutta" share one entry), so client-supplied spellings can't grow the cache.
+ * It is also capped; the oldest entry is evicted first. ICU knows a few hundred zones.
+ */
+const MAX_CACHED_ZONES = 512;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatter(timeZone: string): Intl.DateTimeFormat {
-  let f = formatters.get(timeZone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-    formatters.set(timeZone, f);
+  const hit = formatters.get(timeZone);
+  if (hit) return hit;
+  // Throws RangeError for unknown zones.
+  const created = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const canonical = created.resolvedOptions().timeZone;
+  const existing = formatters.get(canonical);
+  if (existing) return existing;
+  if (formatters.size >= MAX_CACHED_ZONES) {
+    const oldest = formatters.keys().next().value;
+    if (oldest !== undefined) formatters.delete(oldest);
   }
-  return f;
+  formatters.set(canonical, created);
+  return created;
+}
+
+/** For tests: number of cached formatters. */
+export function cachedTimeZoneCount(): number {
+  return formatters.size;
 }
 
 /** True if the runtime recognises the zone. */

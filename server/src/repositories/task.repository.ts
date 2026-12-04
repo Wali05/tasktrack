@@ -110,10 +110,12 @@ export const taskRepository = {
     db: DbClient = prisma,
   ): Promise<Map<string, { total: number; stopped: number }>> {
     if (taskIds.length === 0) return new Map();
+    // Running entries count up to `now`, never negatively (a timer started after `now`
+    // was captured contributes 0). Summed in ms, floored once per task.
     const rows = await db.$queryRaw<{ taskId: string; total: number; stopped: number }[]>`
       SELECT task_id AS "taskId",
-             FLOOR(SUM(EXTRACT(EPOCH FROM (COALESCE(end_time, ${now}::timestamptz) - start_time))))::float8 AS total,
-             COALESCE(FLOOR(SUM(EXTRACT(EPOCH FROM (end_time - start_time))) FILTER (WHERE end_time IS NOT NULL)), 0)::float8 AS stopped
+             FLOOR(SUM(GREATEST(EXTRACT(EPOCH FROM (COALESCE(end_time, ${now}::timestamptz) - start_time)), 0) * 1000) / 1000)::float8 AS total,
+             COALESCE(FLOOR(SUM(EXTRACT(EPOCH FROM (end_time - start_time)) * 1000) FILTER (WHERE end_time IS NOT NULL) / 1000), 0)::float8 AS stopped
       FROM time_logs
       WHERE user_id = ${userId}::uuid AND task_id = ANY(${taskIds}::uuid[])
       GROUP BY task_id`;

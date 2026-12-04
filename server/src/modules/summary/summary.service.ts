@@ -4,6 +4,9 @@ import { summaryRepository } from "../../repositories/summary.repository.js";
 
 export const WEEK_DAYS = 7;
 
+/** Milliseconds → whole seconds, floored once at the end of any summation. */
+const toSeconds = (ms: number) => Math.floor(Math.max(0, ms) / 1000);
+
 export const summaryService = {
   /** Summary of the user's current local day in `timezone`. */
   async daily(userId: string, timezone: string) {
@@ -11,7 +14,7 @@ export const summaryService = {
     const day = localDayRange(timezone, now);
 
     const [perTask, completed, open] = await Promise.all([
-      summaryRepository.perTaskWithin(userId, day.start, day.end, now),
+      summaryRepository.perTaskWithinMs(userId, day.start, day.end, now),
       taskRepository.listCompletedBetween(userId, day.start, day.end),
       taskRepository.listOpen(userId),
     ]);
@@ -21,9 +24,9 @@ export const summaryService = {
     const tasksWorkedOn = perTask
       .flatMap((r) => {
         const task = byId.get(r.taskId);
-        return task ? [{ ...task, seconds: Math.max(0, r.seconds), isRunning: r.isRunning }] : [];
+        return task ? [{ ...task, ms: r.ms, seconds: toSeconds(r.ms), isRunning: r.isRunning }] : [];
       })
-      .sort((a, b) => b.seconds - a.seconds);
+      .sort((a, b) => b.ms - a.ms);
 
     return {
       date: day.date,
@@ -31,8 +34,9 @@ export const summaryService = {
       dayStart: day.start,
       dayEnd: day.end,
       generatedAt: now,
-      totalSeconds: tasksWorkedOn.reduce((sum, t) => sum + t.seconds, 0),
-      tasksWorkedOn,
+      // Floor once over the precise sum (same rule as weekly), not a sum of floored parts.
+      totalSeconds: toSeconds(tasksWorkedOn.reduce((sum, t) => sum + t.ms, 0)),
+      tasksWorkedOn: tasksWorkedOn.map(({ ms: _ms, ...t }) => t),
       tasksCompleted: completed,
       openTasks: open,
     };
@@ -42,12 +46,12 @@ export const summaryService = {
   async weekly(userId: string, timezone: string) {
     const now = new Date();
     const ranges = Array.from({ length: WEEK_DAYS }, (_, i) => localDayRange(timezone, now, WEEK_DAYS - 1 - i));
-    const days = await summaryRepository.totalsPerDay(userId, ranges, now);
+    const days = await summaryRepository.totalsPerDayMs(userId, ranges, now);
     return {
       timezone,
       generatedAt: now,
-      days,
-      totalSeconds: days.reduce((sum, d) => sum + d.seconds, 0),
+      days: days.map((d) => ({ date: d.date, seconds: toSeconds(d.ms) })),
+      totalSeconds: toSeconds(days.reduce((sum, d) => sum + d.ms, 0)),
     };
   },
 };

@@ -1,8 +1,8 @@
-import { Prisma } from "../../generated/prisma/client.js";
 import { withTransaction } from "../../db/prisma.js";
-import { ConflictError, NotFoundError, ValidationError, type FieldErrors } from "../../lib/errors.js";
+import { isExclusionViolation, isUniqueViolation, TIME_LOG_OVERLAP_CONSTRAINT } from "../../lib/dbErrors.js";
+import { ConflictError, createFieldErrors, NotFoundError, ValidationError } from "../../lib/errors.js";
 import { taskRepository } from "../../repositories/task.repository.js";
-import { timeLogRepository, type TimeLogRecord } from "../../repositories/timeLog.repository.js";
+import { timeLogRepository } from "../../repositories/timeLog.repository.js";
 import { toRunningTimerDto, toTimeLogDto, type RunningTimerDto, type TimeLogDto } from "./timeLog.dto.js";
 import type { UpdateTimeLogInput } from "./timeLogs.schemas.js";
 
@@ -20,8 +20,16 @@ function timerAlreadyRunning(running: RunningTimerDto | null, sameTask: boolean)
   );
 }
 
-function isUniqueViolation(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
+/** 409 naming the entry that the requested range would overlap. */
+async function overlapConflict(userId: string, start: Date, end: Date | null, excludeId?: string): Promise<ConflictError> {
+  const [other] = await timeLogRepository.findOverlapping(userId, start, end, excludeId);
+  return new ConflictError(
+    other
+      ? `This would overlap your ${other.endTime ? "time entry" : "running timer"} on “${other.task.title}”. Time entries can't overlap.`
+      : "This would overlap another of your time entries. Time entries can't overlap.",
+    "TIME_LOG_OVERLAP",
+    { conflictingEntry: other ? toRunningTimerDto(other) : null },
+  );
 }
 
 export const timeLogsService = {
@@ -49,11 +57,15 @@ export const timeLogsService = {
         return { timeLog: toTimeLogDto(log), taskStatus };
       });
     } catch (err) {
-      // A concurrent start (on another task) won the race between our check and insert:
-      // the partial unique index rejected ours. Report it like the normal conflict.
-      if (isUniqueViolation(err)) {
+      // A concurrent start won the race between our check and insert: the database
+      // rejected ours via the one-running-timer index or the no-overlap constraint
+      // (whichever Postgres checks first). Report it like the normal conflict.
+      if (isUniqueViolation(err) || isExclusionViolation(err, TIME_LOG_OVERLAP_CONSTRAINT)) {
         const running = await timeLogRepository.findRunning(userId);
-        throw timerAlreadyRunning(running ? toRunningTimerDto(running) : null, running?.taskId === taskId);
+        if (running || isUniqueViolation(err)) {
+          throw timerAlreadyRunning(running ? toRunningTimerDto(running) : null, running?.taskId === taskId);
+        }
+        throw await overlapConflict(userId, new Date(), null);
       }
       throw err;
     }
@@ -87,32 +99,43 @@ export const timeLogsService = {
   },
 
   async update(userId: string, id: string, input: UpdateTimeLogInput): Promise<TimeLogDto> {
-    const existing = await timeLogRepository.findOwned(userId, id);
-    if (!existing) throw new NotFoundError(TIME_LOG_NOT_FOUND);
-    if (existing.endTime === null) {
-      throw new ConflictError("A running entry cannot be edited; stop the timer first", "TIMER_RUNNING");
-    }
+    let requested: { startTime: Date; endTime: Date } | undefined;
+    try {
+      return await withTransaction(async (tx) => {
+        // Lock first, then read: a concurrent edit of the other bound waits here and then
+        // merges with this one's committed result instead of overwriting it.
+        const existing = await timeLogRepository.lockOwned(tx, userId, id);
+        if (!existing) throw new NotFoundError(TIME_LOG_NOT_FOUND);
+        if (existing.endTime === null) {
+          throw new ConflictError("A running entry cannot be edited; stop the timer first", "TIMER_RUNNING");
+        }
 
-    const startTime = input.startTime ?? existing.startTime;
-    const endTime = input.endTime ?? existing.endTime;
-    const fields: FieldErrors = {};
-    const field = input.endTime ? "endTime" : "startTime";
-    if (endTime.getTime() <= startTime.getTime()) {
-      fields[field] = ["End time must be after start time"];
-    } else if (endTime.getTime() - startTime.getTime() > MAX_ENTRY_MS) {
-      fields[field] = ["An entry cannot be longer than 24 hours"];
-    }
-    if (endTime.getTime() > Date.now()) {
-      (fields.endTime ??= []).push("End time cannot be in the future");
-    }
-    if (Object.keys(fields).length > 0) throw new ValidationError(fields);
+        const startTime = input.startTime ?? existing.startTime;
+        const endTime = input.endTime ?? existing.endTime;
+        const fields = createFieldErrors();
+        const field = input.endTime ? "endTime" : "startTime";
+        if (endTime.getTime() <= startTime.getTime()) {
+          fields[field] = ["End time must be after start time"];
+        } else if (endTime.getTime() - startTime.getTime() > MAX_ENTRY_MS) {
+          fields[field] = ["An entry cannot be longer than 24 hours"];
+        }
+        if (endTime.getTime() > Date.now()) {
+          (fields.endTime ??= []).push("End time cannot be in the future");
+        }
+        if (Object.keys(fields).length > 0) throw new ValidationError(fields);
 
-    // Matches stopped entries only, so this can never touch a running timer.
-    if (!(await timeLogRepository.updateStopped(userId, id, { startTime, endTime }))) {
-      throw new NotFoundError(TIME_LOG_NOT_FOUND);
+        requested = { startTime, endTime };
+        // Overlaps with the user's other entries (incl. the running one) are rejected by
+        // the time_logs_no_overlap exclusion constraint.
+        await timeLogRepository.updateStopped(userId, id, { startTime, endTime }, tx);
+        return toTimeLogDto({ ...existing, startTime, endTime });
+      });
+    } catch (err) {
+      if (requested && isExclusionViolation(err, TIME_LOG_OVERLAP_CONSTRAINT)) {
+        throw await overlapConflict(userId, requested.startTime, requested.endTime, id);
+      }
+      throw err;
     }
-    const updated: TimeLogRecord = { ...existing, startTime, endTime };
-    return toTimeLogDto(updated);
   },
 
   async delete(userId: string, id: string): Promise<void> {

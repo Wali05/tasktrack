@@ -5,6 +5,9 @@
 //   - time_logs_one_running_per_user: partial unique index on (user_id) WHERE end_time IS NULL,
 //     guaranteeing at most one running timer per user.
 //   - time_logs_end_after_start: CHECK (end_time IS NULL OR end_time >= start_time).
+//   - time_logs_no_overlap: EXCLUDE USING gist (user_id WITH =, tstzrange(start_time, end_time, '[)') WITH &&),
+//     so a user's entries never overlap; a running entry (end_time NULL) is open-ended.
+//     Needs the btree_gist extension (see *_time_logs_no_overlap/migration.sql).
 //   - tasks_completed_at_matches_status: completed_at is set iff status = 'COMPLETED'
 //     (see *_task_completed_at/migration.sql).
 

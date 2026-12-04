@@ -54,6 +54,38 @@ export const timeLogRepository = {
     return count;
   },
 
+  /**
+   * Locks the entry row for the rest of the transaction (SELECT ... FOR UPDATE), so
+   * concurrent edits of the same entry are applied one after the other, each seeing the
+   * previous one's result. Null if it doesn't exist or isn't owned by userId.
+   */
+  async lockOwned(tx: DbClient, userId: string, id: string): Promise<TimeLogRecord | null> {
+    const rows = await tx.$queryRaw<TimeLogRecord[]>`
+      SELECT id, task_id AS "taskId", start_time AS "startTime", end_time AS "endTime", created_at AS "createdAt"
+      FROM time_logs
+      WHERE id = ${id}::uuid AND user_id = ${userId}::uuid
+      FOR UPDATE`;
+    return rows[0] ?? null;
+  },
+
+  /**
+   * The user's entries (other than `excludeId`) overlapping [start, end); a running entry
+   * is open-ended. Mirrors the time_logs_no_overlap constraint, to explain a conflict.
+   */
+  findOverlapping(userId: string, start: Date, end: Date | null, excludeId?: string, db: DbClient = prisma) {
+    return db.timeLog.findMany({
+      where: {
+        userId,
+        ...(excludeId && { id: { not: excludeId } }),
+        ...(end && { startTime: { lt: end } }),
+        OR: [{ endTime: null }, { endTime: { gt: start } }],
+      },
+      select: timeLogWithTaskSelect,
+      orderBy: { startTime: "asc" },
+      take: 1,
+    });
+  },
+
   /** Updates a stopped entry; running entries are never matched. Returns whether a row changed. */
   async updateStopped(
     userId: string,

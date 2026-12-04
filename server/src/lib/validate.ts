@@ -1,9 +1,9 @@
 import type { Request } from "express";
 import { z } from "zod";
-import { ValidationError, type FieldErrors } from "./errors.js";
+import { createFieldErrors, ValidationError, type FieldErrors } from "./errors.js";
 
 function toFieldErrors(error: z.ZodError): FieldErrors {
-  const fields: FieldErrors = {};
+  const fields = createFieldErrors();
   const add = (key: string, message: string) => (fields[key] ??= []).push(message);
   for (const issue of error.issues) {
     const prefix = issue.path.join(".");

@@ -9,7 +9,6 @@ import { env } from "../config/env.js";
  * never logged and never included in results or errors.
  */
 
-export const AI_TIMEOUT_MS = 8_000;
 
 export type AiFailureReason =
   | "not_configured"
@@ -40,7 +39,7 @@ export async function chatCompletion(
   if (!config) return { ok: false, reason: "not_configured" };
 
   let res: Response;
-  const signal = AbortSignal.timeout(AI_TIMEOUT_MS); // covers connect, headers and body
+  const signal = AbortSignal.timeout(config.timeoutMs); // covers connect, headers and body (default 8s)
   try {
     res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: "POST",
