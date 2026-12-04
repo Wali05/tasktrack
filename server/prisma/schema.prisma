@@ -1,0 +1,92 @@
+// Data model for TaskTrack.
+//
+// Constraints that Prisma's schema language cannot express are added by hand
+// in the migration SQL (see prisma/migrations/*_init/migration.sql):
+//   - time_logs_one_running_per_user: partial unique index on (user_id) WHERE end_time IS NULL,
+//     guaranteeing at most one running timer per user.
+//   - time_logs_end_after_start: CHECK (end_time IS NULL OR end_time >= start_time).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+
+  @@map("task_status")
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique // stored lower-cased and trimmed
+  name         String
+  passwordHash String    @map("password_hash")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions Session[]
+  tasks    Task[]
+  timeLogs TimeLog[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  // SHA-256 of the opaque token in the cookie; the raw token is never stored.
+  tokenHash String   @unique @map("token_hash")
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Task {
+  id                   String     @id @default(uuid()) @db.Uuid
+  userId               String     @map("user_id") @db.Uuid
+  title                String
+  description          String?
+  naturalLanguageInput String     @map("natural_language_input")
+  status               TaskStatus @default(PENDING)
+  createdAt            DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  timeLogs TimeLog[]
+
+  // Target for the composite FK from time_logs, so a log can only reference
+  // a task owned by the same user.
+  @@unique([id, userId])
+  @@index([userId, status])
+  @@index([userId, createdAt])
+  @@map("tasks")
+}
+
+model TimeLog {
+  id        String    @id @default(uuid()) @db.Uuid
+  taskId    String    @map("task_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  startTime DateTime  @map("start_time") @db.Timestamptz(3)
+  endTime   DateTime? @map("end_time") @db.Timestamptz(3) // null = timer running
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  task Task @relation(fields: [taskId, userId], references: [id, userId], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([userId, startTime])
+  @@map("time_logs")
+}
