@@ -313,7 +313,7 @@ Environment variables:
 | `NODE_ENV` | `production` (set by the Blueprint) |
 | `DATABASE_URL` | The Neon direct connection string |
 | `CLIENT_ORIGINS` | The exact client origin(s), comma-separated, e.g. `https://tasktrack.vercel.app`. Used for CORS and the origin check; required in production. |
-| `TRUST_PROXY` | The Blueprint sets `2` for the Vercel rewrite followed by Render's proxy, so per-IP rate limits use the client's address. Set it to `1` for a Render-only deployment. A fixed hop count assumes the same proxy path length for client requests. [Express proxy settings](https://expressjs.com/en/guide/behind-proxies/) |
+| `TRUST_PROXY` | The Blueprint sets `2` for the Vercel rewrite followed by Render's proxy, so per-IP rate limits use the client's address. Set it to `1` for a Render-only deployment. A fixed hop count assumes the same proxy path length for client requests. **Trade-off:** the Render URL is public, so a caller who skips Vercel has one fewer hop and can choose the address the per-IP limit sees. The per-IP limit is therefore defence in depth. The real brute-force control is the per-email limit (5 failed logins per account per 15 minutes), which doesn't depend on IPs. Making the per-IP limit spoof-proof would need the API to accept only traffic that provably came through Vercel, and that isn't set up here. [Express proxy settings](https://expressjs.com/en/guide/behind-proxies/) |
 | `SESSION_TTL_DAYS` | Default `7` |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | Optional. `AI_BASE_URL` must be https in production. |
 | `AI_TIMEOUT_MS` | Optional; default `8000` |
@@ -348,6 +348,7 @@ Because the browser talks only to the Vercel origin, the session cookie is first
 ## Known limitations
 
 - **In-memory rate limits.** Counters live in the API process, which is right for one instance. Several instances would need a shared store.
+- **The per-IP limit can be sidestepped by calling the Render URL directly** (see `TRUST_PROXY` above). The per-email limit still applies.
 - **No email verification or password reset.** Duplicate signup therefore returns 409, as described above.
 - **No pagination.** The task list and time-entry lists are unpaginated.
 - **The current-timer poll runs every 60 s.** A timer stopped on another device can take up to a minute to disappear, unless the window regains focus sooner.
